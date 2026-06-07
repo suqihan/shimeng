@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>视梦 - 智能生图 (Shu Image)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #f5f5f7;
+            color: #1d1d1f;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            body { background-color: #000000; color: #f5f5f7; }
+            .ios-card { background-color: #1c1c1e !important; border-color: #2c2c2e !important; }
+            .ios-input { background-color: #2c2c2e !important; border-color: #3a3a3c !important; color: #ffffff !important; }
+            .ios-input::placeholder { color: #8e8e93; }
+            .ios-secondary-btn { background-color: #2c2c2e !important; color: #0a84ff !important; }
+            .ios-secondary-btn:hover { background-color: #3a3a3c !important; }
+            .prompt-content { background-color: #2c2c2e !important; }
+        }
+
+        .ios-card {
+            background-color: #ffffff;
+            border: 1px solid #e5e5ea;
+            border-radius: 1.25rem;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .ios-input {
+            background-color: #f2f2f7;
+            border: 1px solid #e5e5ea;
+            border-radius: 0.75rem;
+            color: #1d1d1f;
+            outline: none;
+            transition: all 0.2s ease;
+        }
+        .ios-input:focus {
+            border-color: #007aff;
+            box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.15);
+        }
+
+        .ios-primary-btn {
+            background-color: #007aff;
+            color: #ffffff;
+            font-weight: 600;
+            border-radius: 0.75rem;
+            transition: all 0.2s ease;
+        }
+        .ios-primary-btn:hover { background-color: #0056b3; }
+        .ios-primary-btn:active { transform: scale(0.98); }
+        .ios-primary-btn:disabled { background-color: #aeaeae; cursor: not-allowed; transform: none; }
+
+        .ios-secondary-btn {
+            background-color: #f2f2f7;
+            color: #007aff;
+            font-weight: 500;
+            border-radius: 0.75rem;
+            transition: all 0.2s ease;
+        }
+        .ios-secondary-btn:hover { background-color: #e5e5ea; }
+
+        /* 模态框与灯箱 */
+        .ios-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+        .ios-modal.active { opacity: 1; }
+
+        /* 隐藏 details 默认箭头 */
+        details summary { list-style: none; }
+        details summary::-webkit-details-marker { display: none; }
+
+        /* 骨架加载 */
+        .skeleton {
+            background: linear-gradient(90deg, #e5e5ea 25%, #f2f2f7 37%, #e5e5ea 63%);
+            background-size: 400% 100%;
+            animation: skeleton-loading 1.4s ease infinite;
+        }
+        @media (prefers-color-scheme: dark) {
+            .skeleton {
+                background: linear-gradient(90deg, #2c2c2e 25%, #3a3a3c 37%, #2c2c2e 63%);
+                background-size: 400% 100%;
+            }
+        }
+        @keyframes skeleton-loading {
+            0% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        /* 涂抹画布双层对齐容器 */
+        #canvas-viewport {
+            position: relative;
+            max-width: 100%;
+            max-height: 50vh;
+            background: #111;
+            border-radius: 0.75rem;
+            overflow: hidden;
+            display: inline-block;
+        }
+        
+        #paint-bg-img {
+            display: block;
+            max-width: 100%;
+            max-height: 50vh;
+            object-contain: contain;
+            user-select: none;
+            -webkit-user-drag: none;
+            pointer-events: none;
+        }
+
+        #paint-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            touch-action: none; /* 彻底锁定iOS滚动回弹 */
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen relative">
+
+    <!-- 弹窗图层 (大图浏览) -->
+    <div id="lightbox" class="ios-modal" onclick="closeLightbox()">
+        <img id="lightbox-img" src="" onclick="event.stopPropagation()">
+    </div>
+
+    <!-- 涂抹和参数配置模态框 -->
+    <div id="paint-modal" class="ios-modal">
+        <div class="bg-white dark:bg-[#1c1c1e] w-full max-w-2xl mx-4 rounded-2xl p-6 shadow-2xl flex flex-col max-h-[90vh]">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold">参考范围涂抹与参数设置</h3>
+                <button onclick="closePaintModal()" class="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <!-- 主内容：画布与滑块 -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 overflow-y-auto pr-1">
+                <div class="md:col-span-2 flex flex-col items-center">
+                    <span class="text-xs text-neutral-400 mb-2 self-start">在图上涂抹以锁定参考范围（未涂抹默认参考整图）</span>
+                    
+                    <div id="canvas-wrapper" class="w-full text-center">
+                        <div id="canvas-viewport">
+                            <!-- 底层高精原图 -->
+                            <img id="paint-bg-img" alt="参考原图">
+                            <!-- 顶层高精度遮罩画布 -->
+                            <canvas id="paint-canvas"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-3 w-full mt-4">
+                        <!-- 笔刷工具控制栏 -->
+                        <div class="flex items-center justify-between gap-2 p-1.5 bg-neutral-100 dark:bg-neutral-800 rounded-xl">
+                            <div class="flex gap-1 flex-grow">
+                                <button id="tool-brush" class="flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all bg-white dark:bg-neutral-700 shadow-sm text-[#007aff]">
+                                    画笔
+                                </button>
+                                <button id="tool-eraser" class="flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all text-neutral-500 dark:text-neutral-400">
+                                    橡皮擦
+                                </button>
+                            </div>
+                            <button onclick="undoStroke()" class="py-1.5 px-3.5 text-xs font-semibold rounded-lg bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-current shrink-0">
+                                撤销
+                            </button>
+                            <button onclick="clearCanvas()" class="py-1.5 px-3.5 text-xs font-semibold rounded-lg bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 dark:hover:bg-neutral-600 text-red-500 shrink-0">
+                                清空
+                            </button>
+                        </div>
+
+                        <div class="flex items-center gap-3 w-full mt-1">
+                            <span class="text-xs text-neutral-400 shrink-0">画笔粗细</span>
+                            <input type="range" id="brush-size" class="w-full h-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg appearance-none accent-[#007aff]" min="5" max="80" value="30">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="space-y-5">
+                    <div>
+                        <label class="block text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-1.5">参考权重</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="img-weight" class="w-full h-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg appearance-none accent-[#007aff]" min="0" max="1" step="0.05" value="1.0">
+                            <span id="img-weight-val" class="text-xs font-bold w-8 text-right">1.0</span>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-1.5">参考介入起点</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="img-start" class="w-full h-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg appearance-none accent-[#007aff]" min="0" max="1" step="0.05" value="0.0">
+                            <span id="img-start-val" class="text-xs font-bold w-8 text-right">0.0</span>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-1.5">参考结束终点</label>
+                        <div class="flex items-center gap-2">
+                            <input type="range" id="img-end" class="w-full h-1 bg-neutral-200 dark:bg-neutral-800 rounded-lg appearance-none accent-[#007aff]" min="0" max="1" step="0.05" value="1.0">
+                            <span id="img-end-val" class="text-xs font-bold w-8 text-right">1.0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-6 pt-4 border-t border-neutral-100 dark:border-neutral-800 flex justify-end gap-3">
+                <button onclick="closePaintModal()" class="ios-secondary-btn px-4 py-2 text-xs">取消</button>
+                <button onclick="savePaintData()" class="ios-primary-btn px-5 py-2 text-xs">存储配置</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 左上角艺术签名布局 -->
+    <div class="absolute top-4 left-4 md:top-8 md:left-8 flex flex-col text-left z-10 pointer-events-none">
+        <span class="text-2xl md:text-3xl font-black tracking-widest text-neutral-900 dark:text-white leading-none">视梦</span>
+        <span class="text-[9px] md:text-[10px] font-semibold text-neutral-400 dark:text-neutral-500 mt-1.5 md:mt-2 tracking-widest uppercase leading-none">by子书</span>
+    </div>
+
+    <div class="max-w-6xl mx-auto pt-16 md:pt-12">
+        <!-- iOS 风格标题 -->
+        <header class="text-center mb-10">
+            <div class="inline-block px-3 py-1 bg-blue-500/10 text-[#007aff] rounded-full text-xs font-semibold mb-2 tracking-wide">
+                IMAGE CREATOR
+            </div>
+            <p class="text-neutral-500 dark:text-neutral-400 mt-1 text-sm font-medium">优雅、并发、畅快的本地图像生成终端</p>
+        </header>
+
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- 设置侧边栏 -->
+            <div class="lg:col-span-1 ios-card p-6 flex flex-col justify-between">
+                <div>
+                    <h2 class="text-lg font-bold mb-5 flex items-center gap-2">
+                        <svg class="w-5 h-5 text-[#007aff]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        基础配置
+                    </h2>
+                    <div class="space-y-4">
+                        <div>
+                            <label for="api-endpoint" class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5 uppercase tracking-wider">API 端点</label>
+                            <input type="text" id="api-endpoint" class="ios-input w-full px-3.5 py-2 text-sm" placeholder="https://api.example.com/v1">
+                        </div>
+                        <div>
+                            <label for="api-key" class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5 uppercase tracking-wider">API 密钥</label>
+                            <input type="password" id="api-key" class="ios-input w-full px-3.5 py-2 text-sm" placeholder="sk-...">
+                        </div>
+                        <div>
+                            <div class="flex justify-between items-center mb-1.5">
+                                <label for="model-name" class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">模型名称</label>
+                                <button id="fetch-models-btn" class="text-xs text-[#007aff] hover:underline flex items-center gap-0.5 font-semibold">
+                                    拉取列表
+                                </button>
+                            </div>
+                            <div class="relative" id="model-input-wrapper">
+                                <input type="text" id="model-name" class="ios-input w-full px-3.5 py-2 text-sm" placeholder="手动输入或点击拉取">
+                            </div>
+                        </div>
+                        <div>
+                            <label for="concurrency" class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5 uppercase tracking-wider">并行生成数量</label>
+                            <div class="flex items-center gap-3">
+                                <input type="range" id="concurrency-slider" class="w-full h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-lg appearance-none cursor-pointer accent-[#007aff]" min="1" max="10">
+                                <span id="concurrency-val" class="text-sm font-bold w-6 text-right">4</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-6 pt-4 border-t border-neutral-100 dark:border-neutral-800 text-xs text-neutral-400 text-center">
+                    配置自适应存储在当前浏览器
+                </div>
+            </div>
+
+            <!-- 主控制区 -->
+            <div class="lg:col-span-2 ios-card p-6 flex flex-col justify-between">
+                <div class="space-y-5">
+                    <h2 class="text-lg font-bold flex items-center gap-2">
+                        <svg class="w-5 h-5 text-[#007aff]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                        创作工作台
+                    </h2>
+                    <div>
+                        <label for="prompt" class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-1.5 uppercase tracking-wider">创意文本提示词 (Prompt)</label>
+                        <textarea id="prompt" rows="3" class="ios-input w-full px-3.5 py-2 text-sm resize-none" placeholder="输入充满奇思妙想的绘图提示词..."></textarea>
+                    </div>
+
+                    <!-- 多图及涂抹遮罩上传 -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label class="block text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">参考视觉图像 (点击缩略图配置涂抹范围与参数)</label>
+                            <span id="img-count-badge" class="text-xs text-neutral-400 font-semibold">0 张已选</span>
+                        </div>
+                        <div class="flex gap-2 flex-wrap items-center">
+                            <label class="cursor-pointer ios-secondary-btn py-2 px-4 text-xs flex items-center gap-1.5 h-14">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                                导入图片
+                                <input type="file" id="image-upload" accept="image/*" class="hidden" multiple>
+                            </label>
+                            <div id="image-preview-container" class="flex flex-wrap gap-2"></div>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-3 pt-2">
+                        <button id="save-prompt-btn" class="ios-secondary-btn px-4 py-2.5 text-sm flex items-center gap-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+                            存至库
+                        </button>
+                        <button id="generate-btn" class="ios-primary-btn flex-grow py-2.5 text-sm">开始构建生成</button>
+                    </div>
+                    <div id="status" class="text-center text-xs font-medium text-neutral-400 h-4"></div>
+                </div>
+
+                <!-- 提示词折叠组件 -->
+                <details class="mt-6 border-t border-neutral-100 dark:border-neutral-800 pt-4">
+                    <summary class="cursor-pointer text-sm font-bold flex items-center justify-between text-[#007aff]">
+                        <span>我的创意灵感库</span>
+                        <svg class="w-4 h-4 transform transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                    </summary>
+                    <div id="prompt-library" class="mt-3 space-y-2 max-h-48 overflow-y-auto pr-1"></div>
+                </details>
+            </div>
+        </main>
+
+        <!-- 生成画布区 -->
+        <footer class="mt-8 ios-card p-6">
+            <div class="flex justify-between items-center mb-5">
+                <h2 class="text-lg font-bold flex items-center gap-2">
+                    <svg class="w-5 h-5 text-[#007aff]" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                    输出视窗
+                </h2>
+                <button id="clear-history-btn" class="text-xs text-red-500 hover:underline font-semibold">
+                    清除历史记录
+                </button>
+            </div>
+            <div id="results-grid" class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+        </footer>
+    </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const imageUploadInput = document.getElementById('image-upload');
+    const imagePreviewContainer = document.getElementById('image-preview-container');
+    const imgCountBadge = document.getElementById('img-count-badge');
+    const apiEndpointInput = document.getElementById('api-endpoint');
+    const apiKeyInput = document.getElementById('api-key');
+    const modelNameInput = document.getElementById('model-name');
+    const modelInputWrapper = document.getElementById('model-input-wrapper');
+    const fetchModelsBtn = document.getElementById('fetch-models-btn');
+    const concurrencySlider = document.getElementById('concurrency-slider');
+    const concurrencyVal = document.getElementById('concurrency-val');
+    const promptInput = document.getElementById('prompt');
+    const generateBtn = document.getElementById('generate-btn');
+    const statusDiv = document.getElementById('status');
+    const resultsGrid = document.getElementById('results-grid');
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightbox-img');
+    const savePromptBtn = document.getElementById('save-prompt-btn');
+    const promptLibraryDiv = document.getElementById('prompt-library');
+    const clearHistoryBtn = document.getElementById('clear-history-btn');
+
+    // 涂抹模态框
+    const paintModal = document.getElementById('paint-modal');
+    const paintCanvas = document.getElementById('paint-canvas');
+    const paintBgImg = document.getElementById('paint-bg-img');
+    const canvasCtx = paintCanvas.getContext('2d');
+    const brushSizeInput = document.getElementById('brush-size');
+    const imgWeightInput = document.getElementById('img-weight');
+    const imgWeightVal = document.getElementById('img-weight-val');
+    const imgStartInput = document.getElementById('img-start');
+    const imgStartVal = document.getElementById('img-start-val');
+    const imgEndInput = document.getElementById('img-end');
+    const imgEndVal = document.getElementById('img-end-val');
+
+    // 工具切换按钮
+    const toolBrushBtn = document.getElementById('tool-brush');
+    const toolEraserBtn = document.getElementById('tool-eraser');
+
+    let savedPrompts = [];
+    let uploadedImages = [];
+    let currentEditingImageId = null;
+
+    // 涂抹画布状态
+    let isPainting = false;
+    let brushColor = 'rgba(255, 59, 48, 0.45)';
+    let lastPoint = { x: 0, y: 0 };
+    let currentDrawingStrokes = [];
+    let currentTool = 'brush'; // 'brush' or 'eraser'
+
+    // 全局锁状态 (防止生图时误触和冲突)
+    let isGenerating = false;
+
+    // IndexedDB 本地数据库初始化
+    let db;
+    const dbName = 'shimeng_db';
+    const storeName = 'generated_images';
+
+    function initDatabase() {
+        const request = indexedDB.open(dbName, 1);
+        request.onupgradeneeded = (e) => {
+            const database = e.target.result;
+            if (!database.objectStoreNames.contains(storeName)) {
+                database.createObjectStore(storeName, { keyPath: 'id' });
+            }
+        };
+        request.onsuccess = (e) => {
+            db = e.target.result;
+            loadPersistedImages();
+        };
+        request.onerror = (e) => {
+            console.error('本地数据库初始化失败', e);
+        };
+    }
+
+    function persistGeneratedImage(id, base64Url, prompt) {
+        if (!db) return;
+        const transaction = db.transaction([storeName], 'readwrite');
+        const store = transaction.objectStore(storeName);
+        store.put({ id, url: base64Url, prompt, timestamp: Date.now() });
+    }
+
+    function loadPersistedImages() {
+        if (!db) return;
+        const transaction = db.transaction([storeName], 'readonly');
+        const store = transaction.objectStore(storeName);
+        const request = store.getAll();
+        
+        request.onsuccess = () => {
+            const list = request.result;
+            list.sort((a, b) => a.timestamp - b.timestamp);
+            list.forEach(item => {
+                appendImageCard(item.id, item.url);
+            });
+        };
+    }
+
+    clearHistoryBtn.addEventListener('click', () => {
+        if (!confirm('确定清除本地保存的所有历史图像记录吗？')) return;
+        if (!db) return;
+        const transaction = db.transaction([storeName], 'readwrite');
+        const store = transaction.objectStore(storeName);
+        const request = store.clear();
+        request.onsuccess = () => {
+            resultsGrid.innerHTML = '';
+        };
+    });
+
+    initDatabase();
+
+    // 联动控制
+    concurrencySlider.addEventListener('input', (e) => {
+        concurrencyVal.textContent = e.target.value;
+        saveSettings();
+    });
+    imgWeightInput.addEventListener('input', (e) => imgWeightVal.textContent = parseFloat(e.target.value).toFixed(2));
+    imgStartInput.addEventListener('input', (e) => imgStartVal.textContent = parseFloat(e.target.value).toFixed(2));
+    imgEndInput.addEventListener('input', (e) => imgEndVal.textContent = parseFloat(e.target.value).toFixed(2));
+
+    // 笔刷/橡皮擦 界面分段切换
+    toolBrushBtn.addEventListener('click', () => {
+        currentTool = 'brush';
+        toolBrushBtn.className = "flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all bg-white dark:bg-neutral-700 shadow-sm text-[#007aff]";
+        toolEraserBtn.className = "flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all text-neutral-500 dark:text-neutral-400";
+    });
+
+    toolEraserBtn.addEventListener('click', () => {
+        currentTool = 'eraser';
+        toolEraserBtn.className = "flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all bg-white dark:bg-neutral-700 shadow-sm text-[#007aff]";
+        toolBrushBtn.className = "flex-grow py-1.5 px-3 text-xs font-semibold rounded-lg text-center transition-all text-neutral-500 dark:text-neutral-400";
+    });
+
+    // 本地设置同步
+    function loadSettings() {
+        apiEndpointInput.value = localStorage.getItem('shu_apiEndpoint') || 'https://gcli.ggchan.dev/v1';
+        apiKeyInput.value = localStorage.getItem('shu_apiKey') || ''; 
+        modelNameInput.value = localStorage.getItem('shu_modelName') || 'gemini-2.5-flash-image';
+        
+        const cachedConcurrency = localStorage.getItem('shu_concurrency') || '4';
+        concurrencySlider.value = cachedConcurrency;
+        concurrencyVal.textContent = cachedConcurrency;
+
+        savedPrompts = JSON.parse(localStorage.getItem('shu_savedPrompts') || '[]');
+        renderPromptLibrary();
+    }
+
+    function saveSettings() {
+        localStorage.setItem('shu_apiEndpoint', apiEndpointInput.value.trim());
+        localStorage.setItem('shu_apiKey', apiKeyInput.value.trim());
+        const modelEl = document.getElementById('model-name');
+        if (modelEl) {
+            localStorage.setItem('shu_modelName', modelEl.value.trim());
+        }
+        localStorage.setItem('shu_concurrency', concurrencySlider.value);
+    }
+
+    [apiEndpointInput, apiKeyInput].forEach(element => {
+        element.addEventListener('input', saveSettings);
+    });
+
+    loadSettings();
+
+    // 拉取模型列表
+    fetchModelsBtn.addEventListener('click', async () => {
+        const apiUrl = apiEndpointInput.value.trim();
+        const apiKey = apiKeyInput.value.trim();
+        if (!apiUrl) { alert('请先填写 API 端点！'); return; }
+
+        fetchModelsBtn.textContent = '获取中...';
+        fetchModelsBtn.disabled = true;
+
+        try {
+            const response = await fetch(`${apiUrl}/models`, {
+                method: 'GET',
+                headers: { 'Authorization': `Bearer ${apiKey}` }
+            });
+
+            if (!response.ok) throw new Error(`HTTP Error ${response.status}`);
+            const data = await response.json();
+            
+            let models = [];
+            if (Array.isArray(data.data)) {
+                models = data.data.map(m => m.id);
+            } else if (Array.isArray(data)) {
+                models = data;
+            }
+
+            if (models.length > 0) {
+                let currentVal = modelNameInput.value;
+                modelInputWrapper.innerHTML = `<select id="model-name" class="ios-input w-full px-3.5 py-2 text-sm appearance-none cursor-pointer"></select>`;
+                const selectEl = document.getElementById('model-name');
+                
+                models.forEach(model => {
+                    const opt = document.createElement('option');
+                    opt.value = model;
+                    opt.textContent = model;
+                    if (model === currentVal) opt.selected = true;
+                    selectEl.appendChild(opt);
+                });
+
+                const manualOpt = document.createElement('option');
+                manualOpt.value = "__MANUAL__";
+                manualOpt.textContent = "手动输入其它模型...";
+                selectEl.appendChild(manualOpt);
+
+                selectEl.addEventListener('change', (e) => {
+                    if (e.target.value === "__MANUAL__") {
+                        revertToTextInput();
+                    } else {
+                        saveSettings();
+                    }
+                });
+
+                saveSettings();
+            } else {
+                alert('未能提取到模型列表');
+            }
+        } catch (error) {
+            console.error(error);
+            alert(`拉取失败: ${error.message}`);
+        } finally {
+            fetchModelsBtn.textContent = '拉取列表';
+            fetchModelsBtn.disabled = false;
+        }
+    });
+
+    function revertToTextInput() {
+        modelInputWrapper.innerHTML = `<input type="text" id="model-name" class="ios-input w-full px-3.5 py-2 text-sm" placeholder="手动输入模型名称">`;
+        const inputEl = document.getElementById('model-name');
+        inputEl.addEventListener('input', saveSettings);
+        saveSettings();
+    }
+
+    // 图片不压缩导入机制
+    imageUploadInput.addEventListener('change', (event) => {
+        const files = event.target.files;
+        if (!files.length) return;
+
+        for (const file of files) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const newImage = {
+                    id: Date.now() + Math.random(),
+                    base64: e.target.result, // 存储完整原生清晰度
+                    maskBase64: null,      
+                    maskDrawing: [],       
+                    weight: 1.0,           
+                    controlStart: 0.0,     
+                    controlEnd: 1.0
+                };
+                uploadedImages.push(newImage);
+                renderImagePreviews();
+            };
+            reader.readAsDataURL(file);
+        }
+        event.target.value = '';
+    });
+
+    function renderImagePreviews() {
+        imagePreviewContainer.innerHTML = '';
+        
+        // 生成中降低缩略图不透明度，起到阻尼指示作用
+        if (isGenerating) {
+            imagePreviewContainer.classList.add('opacity-40', 'pointer-events-none');
+        } else {
+            imagePreviewContainer.classList.remove('opacity-40', 'pointer-events-none');
+        }
+
+        uploadedImages.forEach(img => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'relative w-14 h-14 group cursor-pointer transition-all';
+            wrapper.title = '点击进行高精涂抹和参数微调';
+            
+            const hasMaskBadge = img.maskBase64 ? '<span class="absolute bottom-0.5 left-0.5 text-[8px] bg-emerald-500 text-white font-bold px-1 rounded-sm shadow-sm scale-90">已涂抹</span>' : '';
+            const weightBadge = img.weight !== 1.0 ? `<span class="absolute top-0.5 left-0.5 text-[8px] bg-blue-500 text-white font-bold px-1 rounded-sm shadow-sm scale-90">w:${img.weight}</span>` : '';
+
+            wrapper.innerHTML = `
+                <img src="${img.base64}" class="w-full h-full object-cover rounded-lg shadow-sm border border-neutral-200 dark:border-neutral-800 hover:brightness-90 transition-all">
+                ${hasMaskBadge}
+                ${weightBadge}
+                <button class="absolute -top-1.5 -right-1.5 bg-[#ff3b30] text-white rounded-full w-4.5 h-4.5 flex items-center justify-center shadow-md hover:scale-110 active:scale-95 transition-all" onclick="deletePreviewImage(${img.id}, event)">
+                    <svg class="w-2 h-2 text-white" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            `;
+            
+            wrapper.addEventListener('click', (e) => {
+                // 如果正在生图，直接阻断点击，避免误触冲突
+                if (isGenerating) return;
+                
+                if (e.target.tagName !== 'BUTTON' && !e.target.closest('button')) {
+                    openPaintModal(img.id);
+                }
+            });
+            imagePreviewContainer.appendChild(wrapper);
+        });
+        imgCountBadge.textContent = `${uploadedImages.length} 张已选`;
+    }
+
+    window.deletePreviewImage = (id, event) => {
+        if(event) event.stopPropagation();
+        if(isGenerating) return; // 生图中禁止删除
+        uploadedImages = uploadedImages.filter(img => img.id !== id);
+        renderImagePreviews();
+    };
+
+
+    // --- 高精准度贝塞尔曲线涂抹引擎 (零压缩、更丝滑) ---
+    function openPaintModal(id) {
+        if (isGenerating) return; // 双重防线
+
+        currentEditingImageId = id;
+        const imgItem = uploadedImages.find(x => x.id === id);
+        if (!imgItem) return;
+
+        // 加载滑块值
+        imgWeightInput.value = imgItem.weight;
+        imgWeightVal.textContent = parseFloat(imgItem.weight).toFixed(2);
+        imgStartInput.value = imgItem.controlStart;
+        imgStartVal.textContent = parseFloat(imgItem.controlStart).toFixed(2);
+        imgEndInput.value = imgItem.controlEnd;
+        imgEndVal.textContent = parseFloat(imgItem.controlEnd).toFixed(2);
+
+        // 克隆历史轨迹，用于撤销机制
+        currentDrawingStrokes = JSON.parse(JSON.stringify(imgItem.maskDrawing));
+
+        // 默认激活画笔状态
+        toolBrushBtn.click();
+
+        // 原生尺寸无损加载
+        paintBgImg.onload = () => {
+            // 初始化画布分辨率与原始大图尺寸 1:1 绝对同步，保证不压缩画质
+            paintCanvas.width = paintBgImg.naturalWidth;
+            paintCanvas.height = paintBgImg.naturalHeight;
+
+            redrawCanvas();
+
+            // 监听事件激活
+            paintCanvas.addEventListener('pointerdown', startDrawing);
+            paintCanvas.addEventListener('pointermove', drawStroke);
+            window.addEventListener('pointerup', stopDrawing);
+        };
+        paintBgImg.src = imgItem.base64;
+
+        paintModal.style.display = 'flex';
+        setTimeout(() => paintModal.classList.add('active'), 10);
+    }
+
+    function closePaintModal() {
+        paintModal.classList.remove('active');
+        setTimeout(() => paintModal.style.display = 'none', 300);
+        
+        // 彻底卸载监听，解决退出后残留导致的无法关闭等边界Bug
+        paintCanvas.removeEventListener('pointerdown', startDrawing);
+        paintCanvas.removeEventListener('pointermove', drawStroke);
+        window.removeEventListener('pointerup', stopDrawing);
+    }
+
+    // 坐标精准变换：将 CSS 视口坐标还原映射到高像素物理坐标
+    function getCanvasCoords(e) {
+        const rect = paintCanvas.getBoundingClientRect();
+        const scaleX = paintCanvas.width / rect.width;
+        const scaleY = paintCanvas.height / rect.height;
+        return {
+            x: (e.clientX - rect.left) * scaleX,
+            y: (e.clientY - rect.top) * scaleY
+        };
+    }
+
+    function startDrawing(e) {
+        isPainting = true;
+        const coords = getCanvasCoords(e);
+        lastPoint = coords;
+
+        currentDrawingStrokes.push({
+            isEraser: (currentTool === 'eraser'),
+            brushSize: parseInt(brushSizeInput.value, 10) * (paintCanvas.width / paintCanvas.getBoundingClientRect().width), // 动态按比例计算真实像素笔刷大小
+            points: [ { x: coords.x, y: coords.y } ]
+        });
+    }
+
+    function drawStroke(e) {
+        if (!isPainting) return;
+        const coords = getCanvasCoords(e);
+        const activeStroke = currentDrawingStrokes[currentDrawingStrokes.length - 1];
+        
+        activeStroke.points.push({ x: coords.x, y: coords.y });
+
+        // 使用贝塞尔拟合，只绘制最后新增的微弧，降低冗余渲染，极度丝滑
+        canvasCtx.beginPath();
+        canvasCtx.lineCap = 'round';
+        canvasCtx.lineJoin = 'round';
+
+        if (activeStroke.isEraser) {
+            canvasCtx.globalCompositeOperation = 'destination-out';
+        } else {
+            canvasCtx.globalCompositeOperation = 'source-over';
+            canvasCtx.strokeStyle = brushColor;
+        }
+
+        canvasCtx.lineWidth = activeStroke.brushSize;
+
+        const pts = activeStroke.points;
+        if (pts.length > 2) {
+            const i = pts.length - 1;
+            const xc = (pts[i - 1].x + pts[i].x) / 2;
+            const yc = (pts[i - 1].y + pts[i].y) / 2;
+            canvasCtx.moveTo(lastPoint.x, lastPoint.y);
+            canvasCtx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, xc, yc);
+            canvasCtx.stroke();
+            lastPoint = { x: xc, y: yc };
+        } else {
+            canvasCtx.moveTo(lastPoint.x, lastPoint.y);
+            canvasCtx.lineTo(coords.x, coords.y);
+            canvasCtx.stroke();
+            lastPoint = coords;
+        }
+    }
+
+    function stopDrawing() {
+        if (isPainting) {
+            isPainting = false;
+            redrawCanvas(); // 完稿后执行一次平滑重绘
+        }
+    }
+
+    window.undoStroke = () => {
+        if (currentDrawingStrokes.length > 0) {
+            currentDrawingStrokes.pop();
+            redrawCanvas();
+        }
+    };
+
+    function clearCanvas() {
+        currentDrawingStrokes = [];
+        redrawCanvas();
+    }
+
+    // 完整的无压缩笔画数据重绘
+    function redrawCanvas() {
+        canvasCtx.clearRect(0, 0, paintCanvas.width, paintCanvas.height);
+
+        currentDrawingStrokes.forEach(stroke => {
+            const pts = stroke.points;
+            if (pts.length < 1) return;
+
+            canvasCtx.beginPath();
+            canvasCtx.lineCap = 'round';
+            canvasCtx.lineJoin = 'round';
+
+            if (stroke.isEraser) {
+                canvasCtx.globalCompositeOperation = 'destination-out';
+            } else {
+                canvasCtx.globalCompositeOperation = 'source-over';
+                canvasCtx.strokeStyle = brushColor;
+            }
+
+            canvasCtx.lineWidth = stroke.brushSize;
+
+            if (pts.length === 1) {
+                canvasCtx.arc(pts[0].x, pts[0].y, stroke.brushSize / 2, 0, Math.PI * 2);
+                canvasCtx.fillStyle = stroke.isEraser ? 'rgba(0,0,0,1)' : brushColor;
+                if (stroke.isEraser) {
+                    canvasCtx.fill();
+                } else {
+                    canvasCtx.stroke();
+                }
+            } else {
+                canvasCtx.moveTo(pts[0].x, pts[0].y);
+                let i;
+                for (i = 1; i < pts.length - 1; i++) {
+                    const xc = (pts[i].x + pts[i + 1].x) / 2;
+                    const yc = (pts[i].y + pts[i + 1].y) / 2;
+                    canvasCtx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+                }
+                canvasCtx.lineTo(pts[i].x, pts[i].y);
+                canvasCtx.stroke();
+            }
+        });
+    }
+
+    window.savePaintData = () => {
+        const imgItem = uploadedImages.find(x => x.id === currentEditingImageId);
+        if (!imgItem) return;
+
+        imgItem.weight = parseFloat(imgWeightInput.value);
+        imgItem.controlStart = parseFloat(imgStartInput.value);
+        imgItem.controlEnd = parseFloat(imgEndInput.value);
+        imgItem.maskDrawing = currentDrawingStrokes;
+
+        if (currentDrawingStrokes.length > 0) {
+            // 离屏渲染黑白灰遮罩 (1:1 原生高清输出)
+            const maskCanvas = document.createElement('canvas');
+            maskCanvas.width = paintCanvas.width;
+            maskCanvas.height = paintCanvas.height;
+            const mCtx = maskCanvas.getContext('2d');
+
+            mCtx.fillStyle = '#000000';
+            mCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+
+            currentDrawingStrokes.forEach(stroke => {
+                const pts = stroke.points;
+                if (pts.length < 1) return;
+
+                mCtx.beginPath();
+                mCtx.lineCap = 'round';
+                mCtx.lineJoin = 'round';
+                
+                // 黑底白遮罩机制：擦除即画黑色，画笔即画白色
+                mCtx.strokeStyle = stroke.isEraser ? '#000000' : '#ffffff';
+                mCtx.lineWidth = stroke.brushSize;
+
+                mCtx.moveTo(pts[0].x, pts[0].y);
+                let i;
+                for (i = 1; i < pts.length - 1; i++) {
+                    const xc = (pts[i].x + pts[i + 1].x) / 2;
+                    const yc = (pts[i].y + pts[i + 1].y) / 2;
+                    mCtx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+                }
+                mCtx.lineTo(pts[i].x, pts[i].y);
+                mCtx.stroke();
+            });
+
+            imgItem.maskBase64 = maskCanvas.toDataURL('image/png');
+        } else {
+            imgItem.maskBase64 = null;
+        }
+
+        renderImagePreviews();
+        closePaintModal();
+    };
+
+    // --- 并发生成流程控制 ---
+    generateBtn.addEventListener('click', async () => {
+        const apiUrl = apiEndpointInput.value.trim();
+        const apiKey = apiKeyInput.value.trim();
+        
+        const modelEl = document.getElementById('model-name');
+        const modelName = modelEl ? modelEl.value.trim() : '';
+        const prompt = promptInput.value.trim();
+        const concurrency = parseInt(concurrencySlider.value, 10);
+
+        if (!apiUrl || !prompt || !modelName) { 
+            alert('请检查并完整填写 API 端点、模型名称和提示词！'); 
+            return; 
+        }
+        
+        // 锁定全局生成状态机
+        isGenerating = true;
+        generateBtn.disabled = true; 
+        generateBtn.textContent = '运行中...'; 
+        statusDiv.textContent = '构建通信链路中...'; 
+        
+        // 瞬间触发缩略图锁定灰化，确保极致体验
+        renderImagePreviews();
+
+        const headers = { 
+            'Content-Type': 'application/json', 
+            'Authorization': `Bearer ${apiKey}` 
+        };
+        
+        const contentPayload = [{ type: 'text', text: prompt }];
+        if (uploadedImages.length > 0) {
+            uploadedImages.forEach(img => {
+                const imgNode = {
+                    type: 'image_url',
+                    image_url: { url: img.base64 },
+                    weight: img.weight,
+                    control_range: [img.controlStart, img.controlEnd]
+                };
+                if (img.maskBase64) {
+                    imgNode.mask_url = { url: img.maskBase64 };
+                }
+                contentPayload.push(imgNode);
+            });
+        }
+
+        const body = { 
+            model: modelName, 
+            messages: [{ role: 'user', content: contentPayload }] 
+        };
+
+        const cardsRegistry = [];
+        for (let i = 0; i < concurrency; i++) {
+            const placeholderCard = createPlaceholder(i + 1);
+            resultsGrid.insertBefore(placeholderCard, resultsGrid.firstChild);
+            cardsRegistry.push(placeholderCard);
+        }
+
+        statusDiv.textContent = `执行并发请求中 (${concurrency} 路并行)...`;
+        let activeFinishedCount = 0;
+
+        const tasks = cardsRegistry.map(async (card, idx) => {
+            const tempId = Date.now() + Math.random();
+            try {
+                const response = await fetch(`${apiUrl}/chat/completions`, { 
+                    method: 'POST', 
+                    headers, 
+                    body: JSON.stringify(body) 
+                });
+                
+                if (!response.ok) {
+                    const errTxt = await response.text();
+                    throw new Error(`状态异常 (${response.status}): ${errTxt.substring(0, 60)}`);
+                }
+
+                const json = await response.json();
+                const imageSrc = extractImageUrl(json);
+                
+                if (imageSrc) {
+                    updateCardWithSuccess(card, imageSrc, tempId);
+                    persistGeneratedImage(tempId, imageSrc, prompt); 
+                } else {
+                    updateCardWithError(card, "未提取到图像地址", JSON.stringify(json));
+                }
+            } catch (err) {
+                console.error(err);
+                updateCardWithError(card, "请求失效", err.message);
+            } finally {
+                activeFinishedCount++;
+                statusDiv.textContent = `生成进度: ${activeFinishedCount}/${concurrency}`;
+                
+                // 最后一组返回后重置状态机
+                if (activeFinishedCount === concurrency) {
+                    statusDiv.textContent = `构建完成`;
+                    isGenerating = false;
+                    generateBtn.disabled = false;
+                    generateBtn.textContent = '开始构建生成';
+                    renderImagePreviews(); // 唤醒参考图卡片
+                }
+            }
+        });
+    });
+
+    function extractImageUrl(apiJson) {
+        try {
+            const message = apiJson.choices[0].message;
+            let imageUrl = ''; 
+            let textContent = message.content || '';
+            if (message.images && Array.isArray(message.images) && message.images.length > 0) { 
+                imageUrl = message.images[0].image_url.url; 
+            }
+            if (!imageUrl && typeof textContent === 'string') {
+                const markdownMatch = textContent.match(/!\[.*?\]\((.*?)\)/);
+                if (markdownMatch && markdownMatch[1]) { imageUrl = markdownMatch[1]; } 
+                else if (textContent.trim().startsWith('http')) { imageUrl = textContent.trim(); }
+            }
+            return imageUrl;
+        } catch(e) {
+            return null;
+        }
+    }
+
+    function createPlaceholder(id) {
+        const col = document.createElement('div');
+        col.className = 'relative flex flex-col items-center justify-center skeleton rounded-2xl aspect-square overflow-hidden border border-neutral-200 dark:border-neutral-800';
+        col.innerHTML = `
+            <div class="flex flex-col items-center gap-2">
+                <svg class="w-8 h-8 animate-spin text-[#007aff]/60" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span class="text-[11px] font-bold text-neutral-400 dark:text-neutral-500">通道 ${id} 渲染中</span>
+            </div>
+        `;
+        return col;
+    }
+
+    function appendImageCard(id, imageUrl) {
+        const card = document.createElement('div');
+        card.className = 'group relative rounded-2xl aspect-square overflow-hidden bg-[#f2f2f7] dark:bg-[#1c1c1e] border border-neutral-200 dark:border-neutral-800 shadow-sm transition-all duration-300 hover:shadow-md';
+        card.innerHTML = `
+            <img src="${imageUrl}" class="w-full h-full object-cover cursor-pointer transition-transform duration-500 group-hover:scale-105" alt="输出影像">
+            <button class="absolute bottom-2.5 right-2.5 bg-black/50 hover:bg-black/80 backdrop-blur text-white rounded-full w-8 h-8 flex items-center justify-center text-sm font-bold shadow transition-colors" title="保存图像" onclick="downloadImage('${imageUrl}', event)">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+            </button>
+        `;
+        const img = card.querySelector('img');
+        img.onclick = () => openLightbox(imageUrl);
+        resultsGrid.insertBefore(card, resultsGrid.firstChild);
+    }
+
+    function updateCardWithSuccess(card, imageUrl, id) {
+        card.className = 'group relative rounded-2xl aspect-square overflow-hidden bg-[#f2f2f7] dark:bg-[#1c1c1e] border border-neutral-200 dark:border-neutral-800 shadow-sm transition-all duration-300 hover:shadow-md';
+        card.innerHTML = `
+            <img src="${imageUrl}" class="w-full h-full object-cover cursor-pointer transition-transform duration-500 group-hover:scale-105" alt="输出影像">
+            <button class="absolute bottom-2.5 right-2.5 bg-black/50 hover:bg-black/80 backdrop-blur text-white rounded-full w-8 h-8 flex items-center justify-center text-sm font-bold shadow transition-colors" title="保存图像" onclick="downloadImage('${imageUrl}', event)">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+            </button>
+        `;
+        const img = card.querySelector('img');
+        img.onclick = () => openLightbox(imageUrl);
+    }
+
+    function updateCardWithError(card, title, log) {
+        card.className = 'relative p-4 flex flex-col justify-between rounded-2xl aspect-square overflow-hidden bg-red-50 dark:bg-red-950/20 border border-red-100 dark:border-red-950/40 text-left';
+        card.innerHTML = `
+            <div>
+                <span class="text-xs font-bold text-red-500 tracking-wider">ERROR</span>
+                <p class="text-xs font-semibold text-neutral-700 dark:text-neutral-300 mt-1.5 line-clamp-2">${title}</p>
+            </div>
+            <div class="w-full max-h-24 overflow-y-auto mt-2 bg-neutral-900/5 dark:bg-white/5 p-1.5 rounded text-[10px] text-neutral-500 dark:text-neutral-400 font-mono break-all whitespace-pre-wrap">${log}</div>
+        `;
+    }
+
+    window.downloadImage = async (url, event) => {
+        event.stopPropagation();
+        try {
+            const response = await fetch(url, { mode: 'cors' });
+            if (!response.ok) throw new Error('CORS fail');
+            const blob = await response.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = `shimeng-${Date.now()}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(blobUrl);
+        } catch (e) {
+            window.open(url, '_blank');
+        }
+    };
+
+    // 创意灵感库控制
+    function renderPromptLibrary() {
+        promptLibraryDiv.innerHTML = '';
+        if (savedPrompts.length === 0) { 
+            promptLibraryDiv.innerHTML = '<p class="text-xs text-neutral-400 py-2">这里空空如也，赶快保存第一个创意吧。</p>'; 
+            return; 
+        }
+        savedPrompts.forEach(p => {
+            const row = document.createElement('div'); 
+            row.className = 'p-3 bg-neutral-50 dark:bg-neutral-800/50 rounded-xl flex items-start justify-between gap-3 text-sm';
+            row.innerHTML = `
+                <div class="flex-grow min-w-0">
+                    <p class="font-bold text-xs text-neutral-500 dark:text-neutral-400">${p.title}</p>
+                    <p class="text-xs font-medium text-current mt-1 line-clamp-2 break-all">${p.prompt.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
+                </div>
+                <div class="flex gap-1.5 shrink-0">
+                    <button class="px-2.5 py-1 text-xs ios-secondary-btn" onclick="usePrompt(${p.id})">引入</button>
+                    <button class="px-2 py-1 text-xs text-neutral-400 hover:text-red-500 transition-colors" onclick="deletePrompt(${p.id})">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                    </button>
+                </div>
+            `;
+            promptLibraryDiv.appendChild(row);
+        });
+    }
+
+    savePromptBtn.addEventListener('click', () => {
+        const currentPrompt = promptInput.value.trim(); 
+        if (!currentPrompt) { alert('提示词不能为空！'); return; }
+        const title = prompt('给新创意起一个直观的名称：', '灵感创意 ' + (savedPrompts.length + 1)); 
+        if (!title) return;
+        const newPrompt = { id: Date.now(), title, prompt: currentPrompt };
+        savedPrompts.unshift(newPrompt); 
+        localStorage.setItem('shu_savedPrompts', JSON.stringify(savedPrompts)); 
+        renderPromptLibrary();
+    });
+
+    window.usePrompt = (id) => { 
+        if (isGenerating) return;
+        const p = savedPrompts.find(p => p.id === id); 
+        if (p) promptInput.value = p.prompt; 
+    };
+
+    window.deletePrompt = (id) => {
+        if (!confirm('确定彻底清除此创意备份吗？')) return;
+        savedPrompts = savedPrompts.filter(p => p.id !== id); 
+        localStorage.setItem('shu_savedPrompts', JSON.stringify(savedPrompts)); 
+        renderPromptLibrary();
+    };
+
+    // 弹窗灯箱控制
+    window.openLightbox = (src) => { 
+        lightboxImg.src = src; 
+        lightbox.style.display = 'flex'; 
+        setTimeout(() => lightbox.classList.add('active'), 10);
+        document.addEventListener('keydown', handleEscKey); 
+    };
+
+    window.closeLightbox = () => { 
+        lightbox.classList.remove('active');
+        setTimeout(() => lightbox.style.display = 'none', 300);
+        document.removeEventListener('keydown', handleEscKey); 
+    };
+
+    function handleEscKey(e) { if (e.key === 'Escape') closeLightbox(); }
+});
+</script>
+
+</body>
+</html>
